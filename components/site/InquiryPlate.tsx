@@ -83,6 +83,13 @@ declare global {
         message?: string;
         isTest?: boolean;
       }) => void;
+      hold?: (fields: {
+        name?: string;
+        email?: string;
+        phone?: string;
+        message?: string;
+        isTest?: boolean;
+      }) => Promise<boolean> | undefined;
     };
   }
 }
@@ -105,6 +112,30 @@ function attachToApexLedger(fields: {
     window.apexAttribution?.attach(isTest ? { ...fields, isTest: true } : fields);
   } catch {
     /* swallowed by contract */
+  }
+}
+
+/**
+ * Sales pitch screen (Modern Apex standard, 2026-12-18). True only when the
+ * portal confirmed it is holding this submission as a vendor pitch and has
+ * emailed it to Modern Apex. The form then shows its thank-you and sends
+ * nothing else: no email to the kitchen, no conversion. Every other outcome
+ * (a real inquiry, the rails not loaded, the portal not answering) is false
+ * and the inquiry sends the normal way.
+ */
+async function heldAsSalesPitch(fields: {
+  name: string;
+  email: string;
+  phone: string;
+  message: string;
+}): Promise<boolean> {
+  try {
+    const hold = window.apexAttribution?.hold;
+    if (!hold) return false;
+    const isTest = new URLSearchParams(window.location.search).get("apx_test") === "1";
+    return (await hold(isTest ? { ...fields, isTest: true } : fields)) === true;
+  } catch {
+    return false;
   }
 }
 
@@ -168,6 +199,17 @@ export function InquiryPlate() {
 
     setStatus("submitting");
     setError("");
+
+    // A vendor pitch is handed to the portal and held for Modern Apex. A real
+    // inquiry never takes this path.
+    if (await heldAsSalesPitch({ name, email, phone, message: detail })) {
+      setStatus("success");
+      form.reset();
+      setBudget("");
+      setEventType("");
+      return;
+    }
+
     try {
       const res = await fetch("https://api.web3forms.com/submit", {
         method: "POST",
